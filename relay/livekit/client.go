@@ -101,20 +101,41 @@ func (c *Client) Join() JoinResponse            { return c.join }
 func (c *Client) PubPC() *webrtc.PeerConnection { return c.pubPC }
 func (c *Client) SubPC() *webrtc.PeerConnection { return c.subPC }
 
-func (c *Client) Connect() error {
-	u, err := url.Parse(c.wsURL)
+func buildRTCURL(serverURL, token string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(serverURL))
 	if err != nil {
-		return fmt.Errorf("parse url: %w", err)
+		return "", fmt.Errorf("parse url: %w", err)
 	}
-	u.Path = "/rtc"
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		u.Scheme = "wss"
+	case "http":
+		u.Scheme = "ws"
+	}
+	basePath := strings.TrimRight(u.Path, "/")
+	if !strings.HasSuffix(basePath, "/rtc") {
+		u.Path = basePath + "/rtc"
+	} else {
+		u.Path = basePath
+	}
+	u.RawPath = ""
+
 	q := u.Query()
-	q.Set("access_token", c.token)
+	q.Set("access_token", token)
 	q.Set("protocol", ProtocolVersion)
 	q.Set("sdk", SDKName)
 	q.Set("version", SDKVersion)
 	q.Set("auto_subscribe", "1")
 	q.Set("adaptive_stream", "true")
 	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func (c *Client) Connect() error {
+	dialURL, err := buildRTCURL(c.wsURL, c.token)
+	if err != nil {
+		return err
+	}
 
 	headers := http.Header{}
 	if c.ua != "" {
@@ -128,7 +149,7 @@ func (c *Client) Connect() error {
 	if c.netDialContext != nil {
 		dialer.NetDialContext = c.netDialContext
 	}
-	conn, resp, err := dialer.Dial(u.String(), headers)
+	conn, resp, err := dialer.Dial(dialURL, headers)
 	if err != nil {
 		if resp != nil {
 			return fmt.Errorf("ws dial: %w (status %d)", err, resp.StatusCode)
